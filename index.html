@@ -110,9 +110,9 @@ const cur=v=>Number(v).toLocaleString('es-ES',{minimumFractionDigits:2,maximumFr
 function unitPrice(r){return r&&r.amount!==''&&r.amount!=null?Number(r.amount)/(r.currency==='JPY'?fx:1):null}
 function record(kind,key,title,date,n=1,def=0,finish=''){
 let h=kind==='hotel',t=h?T[key]:null,r=(h?t.x.booking:s.services?.[key])||{},m=r.mode??def,v=unitPrice(r),scope=r.scope??(h?2:0),amount=v==null?null:v*[s.people,1,n,n*(r.units||1),s.people*n][scope],stamp=[date,finish,s.people].join('|'),warn=!!r.stamp&&r.stamp!==stamp
-if(h&&r.url&&safeURL(r.url)&&r.amount===''&&!r.checkedPrice){let z=blocks(new URL(r.url));if(z){r={...r,amount:z.amount,scope:1,currency:'JPY',units:z.units,stamp:z.stamp,bookingEstimate:true,url:stripBooking(r.url)};warn=z.stamp!==stamp;amount=z.amount/fx}}
- if(h&&warn)amount=null;let entry={kind,key,title,date,n,finish,r,m,scope,amount,stamp,warn,idx:book.length};book.push(entry);if(amount==null)missing.push(entry);return entry}
+ if(r.quote&&Number.isFinite(r.quote.totalEUR)){let q=r.quote;amount=q.totalEUR;warn=q.start!==date||q.finish!==finish||q.people!==s.people}else if(h&&r.stamp&&v!=null){let [qs,qe,qp]=r.stamp.split('|');if(/^20\d\d-\d\d-\d\d$/.test(qs)&&/^20\d\d-\d\d-\d\d$/.test(qe)&&+qp>0){let nights=diff(qe,qs);amount=v*[+qp,1,nights,nights*(r.units||1),+qp*nights][scope]}}let entry={kind,key,title,date,n,finish,r,m,scope,amount,stamp,warn,idx:book.length};book.push(entry);if(amount==null)missing.push(entry);return entry}
 function compute(){
+ migratePlan(s)
  book=[];missing=[];fx=s.yen||160
  let id=t=>t.x.token||'p'+t.x.id+'_'+T.slice(0,t.i).filter(a=>a.x.id===t.x.id).length
  for(let t of T){let b=record('hotel',t.i,t.name,t.start,t.x.n,0,t.finish);t.booking=b;t.price=b.amount||0;t.warn=b.warn}
@@ -132,7 +132,7 @@ function compute(){
 const byKind=k=>book.filter(b=>b.kind===k)
 function segment(b){let {r,m}=b
 return `<button class=segment style="--c:${inks[m]}" onclick="editor(${b.idx})"><span class=arrow>↓</span><span>${modePics[m]} ${modes[m]}${r.name?' · '+esc(r.name):r.mode==null?' sugerido':''}${r.time?' · '+esc(r.time):''}</span><small>${b.warn?'Revisar fecha':b.amount==null?'Elegir ›':money(b.amount/s.people)+' / pers.'}</small></button>`}
-function sourceLine(r){let url=safeURL(r.url);return url?'<a class=sourceLink target=_blank rel="noopener noreferrer" href="'+esc(url)+'">'+esc(url)+' ↗</a>':''}
+function sourceLine(r){let url=safeURL(r.url);return url?'<a class=sourceLink target=_blank rel="noopener noreferrer" href="'+esc(url)+'">'+'Abrir fuente'+' ↗</a>':''}
 function bookingCard(b,inline=false){let {r,m,kind,title,n,date:d,finish,warn,amount,idx}=b,h=kind=='hotel',a=kind=='air',t=h?T[b.key]:null
 return `<section class="panel reservation"><div class=between><small>${date(d)}${finish?' – '+date(finish):''} ${h?' · '+n+' noches':''}</small>${warn?'<b class=warn>Revisar fechas</b>':r.done?'<b class=pos>✓ Reservado</b>':''}</div>
 <div class="between mt"><h2>${inline?'Alojamiento':esc(title)}</h2>${!h?sign(m):''}</div>
@@ -142,11 +142,11 @@ ${h&&(r.url||t.x.url)?'<div class="mt">'+link(bookingDates(b),jpBooking(new URL(
 ${r.name||t?.x.stay?'<h3 class=mt>'+esc(r.name||t?.x?.stay)+'</h3>':''}
 ${r.place?'<p class=subtle>'+esc(r.place)+'</p>':''}
 ${r.time||r.until||r.number?'<p class=mt>'+esc(r.number)+'　'+esc(r.time)+(r.until?' → '+esc(r.until):'')+'</p>':''}
-${a&&r.back?'<p>Regreso · '+esc(r.back)+'</p>':''}
-${h?priceHint(b):''}
+${a?'<p>'+esc(r.stops||'Escalas pendientes')+' · '+esc(r.baggage||'Equipaje pendiente')+'</p>':''}${a&&r.back?'<p>Regreso · '+esc(r.back)+'</p>':''}
+${quoteView(b)}${r.importError?'<p class=warn>'+esc(r.importError)+'</p>':''}
 ${r.note?'<p class=subtle>'+esc(r.note)+'</p>':''}
 <div class="between divider"><div>${amount==null?(h&&r.url?(warn?'<small>Actualizar tarifa</small>':'<small>Precio no publicado en el enlace</small>'):'<small>Precio pendiente</small>'):'<b>'+cur(amount/s.people)+' / pers.</b><br><small>'+(h?cur(amount/n)+' por noche · ':'')+cur(amount)+' grupo</small>'}</div>${h?(r.url||r.name||amount!=null?btn('Corregir','editor('+idx+')','flat small'):''):btn(r.name||r.url||amount!=null?'Editar':'Elegir','editor('+idx+')','small')}</div>
-<div class="flex mt">${h?stay(t)+(t.x.stay?link(searchMap(t.x.stay+' '+t.p[5]+' Japan'),'Mapa'):''):kind=='leg'?link(legURL(b),'Ruta en Google Maps'):''}</div></section>`}
+<div class="flex mt">${h&&r.url?btn('Actualizar cotización','renewQuote('+idx+')','small'):''}${h?stay(t)+(t.x.stay?link(searchMap(t.x.stay+' '+t.p[5]+' Japan'),'Mapa'):''):kind=='leg'?link(legURL(b),'Ruta en Google Maps'):''}</div></section>`}
 function legURL(b){let j=byKind('leg').indexOf(b),from=j?dest(T[j-1]):encodeURIComponent(arr==='TYO'?'Narita Airport Japan':arr+' Airport Japan'),to=j<T.length?dest(T[j]):encodeURIComponent(dep==='TYO'?'Narita Airport Japan':dep+' Airport Japan')
 if((!j&&arr==='TYO')||(j===T.length&&dep==='TYO'))return searchMap('Tokyo airports Japan')
 return 'https://www.google.com/maps/dir/?api=1&origin='+from+'&destination='+to+'&travelmode='+([5,8].includes(b.m)?'driving':b.m===6?'walking':'transit')}
@@ -263,7 +263,7 @@ function bookingDates(b){
 function priceHint(b){
  let r=b.r
  if(!r.url)return ''
- if(b.warn)return '<p class="callout mt">La búsqueda no coincide con el viaje. Abre el hotel con las nuevas fechas y pega el enlace del resultado. El precio anterior queda fuera del presupuesto.</p>'
+ if(b.warn)return '<p class="callout mt">La búsqueda no coincide con el viaje. Abre el hotel con las nuevas fechas y pega el enlace del resultado. El precio guardado se incluye como referencia provisional.</p>'
  if(!r.bookingEstimate)return ''
  let v=blocks(new URL(r.url));if(!v)return ''
  return '<div class="mt"><b class=warn>Estimación del enlace · '+moneyJPY(v.amount)+'</b><p class=subtle>'+v.values.map(moneyJPY).join(' + ')+' · '+v.units+' hab. · '+b.n+' noches</p><small>Importes interpretados en yenes. Cambio de cálculo: '+fx+' ¥/€. Comprueba el total con impuestos en Booking.</small></div>'
@@ -293,7 +293,7 @@ async function importHotel(idx,raw,text=''){
  let b=book[idx];if(b?.kind!=='hotel'||!safeURL(raw)||raw.length>4500){say('Comprueba el enlace del alojamiento');return}
  raw=stripBooking(raw)
  let t=T[b.key],x=t.x,u=new URL(raw),f=hotelInfo(raw,'',text),quote=blocks(u)
- if(quote&&f.amount==null)Object.assign(f,quote,{bookingEstimate:true})
+ // URL block prices are not verified offers.
  if(x.booking?.url===raw&&!text)return
  let r={url:raw,name:'',place:'',amount:'',currency:'EUR',scope:2,units:f.units,mode:f.mode,time:'',until:'',number:'',back:'',note:'',done:false,stamp:b.stamp}
  let different=(u.searchParams.get('checkin')||u.searchParams.get('check_in')||b.date)!==b.date||(u.searchParams.get('checkout')||u.searchParams.get('check_out')||b.finish)!==b.finish||Number(u.searchParams.get('group_adults')||u.searchParams.get('adults')||s.people)!==s.people
@@ -301,19 +301,19 @@ async function importHotel(idx,raw,text=''){
  if(f.bookingEstimate){r.bookingEstimate=true;r.stamp=quote.stamp}
  let canRead=allowed(u)&&!/token|password|signature|confirmation|auth_key|sessionid/i.test(u.search)
  if(canRead)loadingHotels.add(r)
- edit(()=>{x.booking=r;x.stay=x.stamp='';x.url=raw;transferHotel(x,r,f)})
+ edit(()=>{x.booking=r;x.stay=x.stamp='';x.url=raw;transferHotel(x,r,f);captureQuote(r,b,text?'Texto importado':'Datos del enlace')})
  if(!canRead)return
  try{
  let res=await fetch(hosted?'/api/info':raw,hosted?{method:'POST',headers:{'Content-Type':'application/json','X-Trip':'save'},body:JSON.stringify({url:raw}),signal:AbortSignal.timeout(8500)}:{credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(5500)})
- if(!res.ok)return
+ if(!res.ok)throw Error('Fuente no disponible')
  let data=hosted?await res.json():{url:res.url,html:(await res.text()).slice(0,1100000)}
  if(!s.stops.includes(x)||x.booking!==r||writing)return
  let rich=hotelInfo(data.url,data.html)
  if(!data.html&&data.url===raw)return
  if(r.amount!==''){delete rich.amount;delete rich.note}
- transferHotel(x,r,rich)
- }catch{}finally{
- loadingHotels.delete(r)
+ transferHotel(x,r,rich);captureQuote(r,b,'Ficha pública');save()
+ }catch{r.importError='No se pudo consultar la fuente. Completa los datos o pega el texto de la oferta.'}finally{
+ save();loadingHotels.delete(r)
  if(s.stops.includes(x)&&x.booking===r&&!writing){
  calc()
  if(!drag&&!$('modal').open&&!document.activeElement?.matches('input,textarea,select'))draw()
@@ -357,7 +357,7 @@ function editor(idx,raw='',cityId=-1,existing=-1){clearTimeout(window.lookupTime
  ${!h&&!place?val('number',a?'Número de vuelo':'Número de tren o servicio')+'<div class=fields>'+val('time','Salida local','time')+val('until','Llegada local','time')+'</div>'+(a&&b.finish?val('back','Regreso · vuelo y horario'):''):''}
  ${place?'':`<div class=fields>${val('amount','Precio','number','step=0.01 min=0 max=99999999')}<label>Moneda<select id=f_currency onchange="this.dataset.manual=1"><option>EUR</option><option ${r.currency=='JPY'?'selected':''}>JPY</option></select></label></div>
  <label>Este importe corresponde a<select id=f_scope onchange="this.dataset.manual=1;unitToggle()">${opts(['Una persona · total','Grupo completo · total',...(h?['Grupo completo · por noche','Una habitación · por noche','Una persona · por noche']:[])],r.scope??(h?2:0))}</select></label><label id=unitBox>Habitaciones<input id=f_units type=number min=1 max=30 value="${r.units||Math.ceil(s.people/2)}"></label>
- ${val('note','Detalles de la reserva')}<label class=check><input type=checkbox id=f_done ${r.done?'checked':''}>Reservado</label><small>Revisa que el importe incluya tasas y todos los viajeros indicados.</small>`}
+ ${a?val('baggage','Equipaje incluido')+val('stops','Escalas'):''}${val('note','Detalles de la reserva')}<label class=check><input type=checkbox id=f_done ${r.done?'checked':''}>Reservado</label><small>Revisa que el importe incluya tasas y todos los viajeros indicados.</small>`}
  <div class=between><button class=primary>Listo</button>${!place&&(r.url||r.name||r.amount!=null)?btn('Quitar selección','clearEntry()','flat neg'):''}</div></form>`)
  if(!place)unitToggle();if(raw)inspectLink()
 }
@@ -365,8 +365,8 @@ function unitToggle(){$('unitBox').style.display=+$('f_scope').value===3?'block'
 function saveEntry(){let {idx,kind,existing}=editing,b=book[idx],v=k=>$('f_'+k)?.value.trim()||'',url=v('url'),name=v('name'),place=v('place')
  if(url&&!safeURL(url))return alert('Usa un enlace http o https.')
  if(kind==='place'){if(!name)return;filterCat=-1;let p={...(trial[existing]||{id:uid(),time:Date.now(),author:me,votes:[],msg:''}),title:name,url,address:place,city:+v('city'),cat:+v('cat')};viewId=-1;requestNo++;changeSites(g=>{if(existing<0)g.items.unshift(p);else g.items[existing]=p});return}
- let r={name,url:kind==='hotel'&&url?stripBooking(url):url,checkedPrice:true,place,amount:v('amount')===''?'':Number(v('amount')),currency:v('currency'),scope:+v('scope'),units:+v('units')||1,mode:kind==='air'?4:+v('mode'),time:v('time'),until:v('until'),number:v('number'),back:v('back'),note:v('note'),done:$('f_done').checked,stamp:b.stamp}
- requestNo++;closeM();edit(()=>{if(kind==='hotel'){let x=s.stops[b.key];x.booking=r;x.stay=name;x.url=r.url;x.stamp=r.done?b.stamp:''}else{if(!s.services)s.services={};s.services[b.key]=r}})
+ let r={name,url:kind==='hotel'&&url?stripBooking(url):url,checkedPrice:true,place,baggage:v('baggage'),stops:v('stops'),amount:v('amount')===''?'':Number(v('amount')),currency:v('currency'),scope:+v('scope'),units:+v('units')||1,mode:kind==='air'?4:+v('mode'),time:v('time'),until:v('until'),number:v('number'),back:v('back'),note:v('note'),done:$('f_done').checked,stamp:b.stamp}
+ captureQuote(r,b,'Introducido o confirmado manualmente');requestNo++;closeM();edit(()=>{if(kind==='hotel'){let x=s.stops[b.key];x.booking=r;x.stay=name;x.url=r.url;x.stamp=r.done?b.stamp:''}else{if(!s.services)s.services={};s.services[b.key]=r}})
 }
 function clearEntry(){let b=book[editing.idx];requestNo++;closeM();edit(()=>{if(b.kind==='hotel'){let x=s.stops[b.key];delete x.booking;x.stay=x.url=x.stamp=''}else delete s.services[b.key]})}
 function idea(i=-1){editor(-1,'',i)}
@@ -395,16 +395,17 @@ const hosted=false,groupKey='japon.club.pages.2027',same=(a,b)=>JSON.stringify(a
 let group=model(),file=null,active='',drafts=[],opened=false,connected=false,writing=false,category=-1,viewId=-1
 let trial=[],newer=null,noteTyping=false
 const sites=()=>trial,dirty=()=>!same(s,group.plan)||!same(trial,group.items)
-function resetTrial(){s=copy(group.plan);trial=copy(group.items);undo=[];newer=null}
+function resetTrial(){migratePlan(group.plan);s=copy(group.plan);trial=copy(group.items);undo=[];newer=null}
 function remember(){undo.push([copy(s),copy(trial),sel]);if(undo.length>60)undo.shift()}
 function edit(fn){remember();fn();draw()}
 function changeSites(fn){edit(()=>{let o={items:trial};fn(o);trial=o.items});closeM()}
 function back(){if(undo.length){[s,trial,sel]=undo.pop();draw()}}
 function discard(){if(newer)group=newer;resetTrial();draw();say('Ruta oficial recuperada')}
-function save(){let showBar=dirty(),el=$('dock');el.hidden=!showBar
+function save(){let saved=true;try{localStorage.setItem(groupKey+'.draft',JSON.stringify({rev:group.rev,plan:s,items:trial}));storeOK=true}catch{saved=false;storeOK=false}
+let showBar=dirty(),el=$('dock');el.hidden=!showBar
 if(!showBar){el.innerHTML='';return}
 let delta=total-stats(group.plan).total
-el.innerHTML=`<div><b>${newer?'El grupo ha cambiado la ruta':'Solo tú ves estos cambios'}</b><small>${delta>0?'+':''}${money(delta)} por persona · Se pierden al recargar</small></div><div class=flex>${btn(ic('undo'),'back()','flat small','Deshacer',!undo.length)}${btn('Descartar','discard()','flat small')}${btn('Aplicar a todos','review()','primary')}</div>`}
+el.innerHTML=`<div><b>${newer?'El grupo ha cambiado la ruta':'Solo tú ves estos cambios'}</b><small>${delta>0?'+':''}${money(delta)} por persona · ${saved?'Borrador guardado en este dispositivo':'No se pudo guardar el borrador. Exporta una copia'}</small></div><div class=flex>${btn(ic('undo'),'back()','flat small','Deshacer',!undo.length)}${btn('Descartar','discard()','flat small')}${btn('Confirmar cambios','review()','primary')}</div>`}
 function review(){if(s.stops.some(x=>x.booking&&loadingHotels.has(x.booking))){say('Espera a que termine la lectura del alojamiento');return}
  if(newer)return show('Hay cambios de otro amigo','<p>La ruta oficial se ha actualizado. Tus pruebas siguen aquí. Para evitar sobrescribir al grupo, anota lo que quieres conservar y vuelve a la versión actual.</p>'+btn('Descartar pruebas y actualizar','closeM();discard()','mt'))
  let a=trial.filter(x=>!group.items.some(v=>same(x,v))),b=group.items.filter(x=>!trial.some(v=>v.id==x.id))
@@ -413,11 +414,11 @@ function review(){if(s.stops.some(x=>x.booking&&loadingHotels.has(x.booking))){s
 async function publishTrial(){if(writing)return;let rev=group.rev;let ok=await commit(g=>{if(g.rev!==rev)throw Error('La ruta ha cambiado. Tus pruebas se mantienen.');g.history.unshift({title:'Viaje oficial',at:Date.now(),version:g.version,who:me,plan:g.plan,items:g.items});g.history=g.history.slice(0,10);g.plan=copy(s);g.items=copy(trial);g.version++});if(ok)say(file||hosted?'Actualizado para todos':'Guardado en este navegador')}
 async function refresh(){if(!connected||writing||!me||drag||$('modal').open||document.activeElement?.matches('input,textarea,select'))return;try{let next=await readGroup();if(writing||drag||$('modal').open)return;if(next.rev>group.rev){if(dirty()){newer=next;save()}else{group=next;resetTrial();draw()}}}catch{say('No se pudo actualizar el viaje')}}
 function sharing(){
-show('Transferir viaje','<div class=stack><p>Los cambios confirmados se guardan en este navegador. Para continuar en otro dispositivo, guarda una copia en Drive o iCloud y ábrela allí.</p>'+btn('Guardar copia','portable(false)','primary')+(navigator.share?btn('Compartir copia','portable(true)'):'')+'<label>Abrir copia<input type=file accept=".json,application/json" onchange="loadCopy(this.files[0])"></label><small>La copia incluye la ruta y los sitios confirmados. Usa solo archivos de confianza. Al abrirlos podrás revisar los cambios antes de guardarlos.</small></div>')
+show('Transferir viaje','<div class=stack><p>Los cambios y borradores se guardan en este navegador. La sincronización entre dispositivos no es automática. Para continuar en otro dispositivo, guarda una copia en Drive o iCloud y ábrela allí.</p>'+btn('Guardar copia','portable(false)','primary')+(navigator.share?btn('Compartir copia','portable(true)'):'')+'<label>Abrir copia<input type=file accept=".json,application/json" onchange="loadCopy(this.files[0])"></label><small>La copia incluye la ruta y los sitios actuales, incluidos los cambios del borrador. Usa solo archivos de confianza. Al abrirlos podrás revisar los cambios antes de guardarlos.</small></div>')
 }
-function snapshot(){return JSON.stringify({...model(),plan:group.plan,items:group.items})}
+function snapshot(){return JSON.stringify({...model(),plan:s,items:trial})}
 async function portable(send){
-if(dirty())return say('Confirma o descarta las pruebas antes de exportar')
+// Export includes the current draft.
 const f=new File([snapshot()],'Japon-'+new Date().toISOString().slice(0,10)+'.json',{type:'application/json'})
 if(send&&navigator.canShare?.({files:[f]})){try{await navigator.share({files:[f]});return}catch(e){if(e.name==='AbortError')return}}
 const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000)
@@ -447,7 +448,7 @@ function restore(i){closeM();edit(()=>{s=copy(group.history[i].plan);trial=copy(
 function stepper(t){return `<div class=step>${btn('−','inc('+t.i+',-1)','','Quitar noche en '+t.name,t.x.n<=1)}<b>${t.x.n}<small>${t.x.n==1?'noche':'noches'}</small></b>${btn('+','inc('+t.i+',1)','','Añadir noche en '+t.name,N>=90)}</div>`}
 function row(t){let {i,name,x,start,finish}=t;return `<article class=stop data-i="${i}"><button class=grab aria-label="Mover ${name}">${ic('drag')}</button><button class=destination onclick="enterCity(${i})">${photos[x.id]?'<img alt="" draggable=false src="'+pic(x.id)+'">':'<span class=thumb>旅</span>'}<div><small class=index>${i+1} · </small><b>${name}</b><small class=date>${range(start,finish)}</small><small class="${t.warn?'warn':''}">${t.warn?'Revisar reserva':(x.stay||x.booking?.url)?'Hotel elegido':'Sin hotel'} · ${trial.filter(v=>v.city==x.id).length} sitios</small></div></button>${stepper(t)}${btn('›','enterCity('+i+')','chev flat','Abrir '+name)}</article>`}
 function home(){let t=T[sel];return `<section class=cover><div><h1>Japón <span>${s.start.slice(0,4)}</span></h1>${btn(range(s.start,end)+'　·　'+s.people+' viajeros '+ic('pen'),'settings()','flat datesBtn')}</div><button class=cost onclick="go(2)"><b>${money(total)}</b><small>${missing.length?'subtotal · '+missing.length+' sin precio':'estimado por persona'}</small></button></section>
-<div class=columns><div><div class="between heading"><h2>Itinerario <small> · ${N} noches</small></h2>${btn('＋ Ciudad','addCity()','flat small','Añadir ciudad',N>=90||T.length>=24)}</div><div id=list>${T.map(t=>row(t)+(t.next?segment(t.next):'')).join('')}</div></div>
+<div class=columns><div><div class="between heading"><h2>Itinerario <small> · ${N} noches</small></h2>${btn('＋ Ciudad','addCity()','flat small','Añadir ciudad',N>=90||T.length>=24)}</div>${journeyEdge(false)}<div id=list>${T.map(t=>row(t)+hotelSummary(t)+(t.next?segment(t.next):'')).join('')}</div>${journeyEdge(true)}</div>
 <aside class="panel side"><div class=between><h2>Recorrido</h2>${btn('Google Maps ↗','openRoute()','flat small')}</div>${mapView()}<div class=between><h2>${t.name}</h2>${btn('Ver ciudad ›','enterCity('+sel+')','flat small')}</div><p class=subtle>${t.x.stay?esc(t.x.stay):t.p[4].split('|')[0]}</p><div class=divider><div class=between><h3>Últimos sitios</h3>${btn('Ver todos','go(4)','flat small')}</div>${trial.slice(0,3).map(v=>'<div class="line between">'+tag(v.cat)+' '+link(searchMap(v.title+' '+places[v.city][5]),esc(v.title))+'</div>').join('')||'<p class=subtle>Guarda un lugar desde su ciudad.</p>'}</div>
 </aside></div>`}
 function addCity(){show('Añadir ciudad',`<div class=stack><label>Ciudad<select id=loc>${opts(places.map(p=>p[0]),8)}</select></label><label>Posición<select id=at>${opts(['Al inicio',...T.map(t=>'Después de '+t.name)],T.length)}</select></label>${btn('Añadir una noche','edit(()=>{sel=+$("at").value;s.stops.splice(sel,0,stop(+$("loc").value,1))});closeM()','primary')}</div>`)}
@@ -523,7 +524,7 @@ async function boot(){
  me=readName()||me||'Invitado'
  if(!hosted&&!file){recentFile=null;if(recentFile){try{if(await recentFile.queryPermission({mode:'readwrite'})!=='granted')return resumeFile();file=recentFile}catch{return resumeFile()}}}
  try{group=await readGroup();connected=true}catch(e){connected=false;if(file){file=null;return resumeFile()}$('page').innerHTML='<div class="panel stack">No se ha podido abrir el viaje.'+btn('Volver a intentar','boot()')+'</div>';return}
- resetTrial();closeM();go(0)
+ resetTrial();try{let d=JSON.parse(localStorage.getItem(groupKey+'.draft')||'null');if(d&&d.rev===group.rev&&valid({s:d.plan,board:{users:[],items:d.items}})){s=d.plan;trial=d.items}}catch{}closeM();go(0)
 }
 function updateHead(){
  $('tabs').innerHTML=[[0,'Viaje'],[4,'Sitios'],[2,'Gastos']].map(([i,v])=>btn(v,'go('+i+')',(tab===i||(i===0&&[1,3].includes(tab)))?'current':'')).join('')
@@ -558,5 +559,25 @@ if(a.stamp!==v.stamp)rows.push(v.stamp?'Marcado como reservado':'Reserva pendien
 
 $('modal').addEventListener('cancel',e=>{if(!me||writing)e.preventDefault()})
 setInterval(refresh,10000)
+
+function renewQuote(i){let b=book[i];editor(i);$('result').textContent='Introduce o pega una nueva oferta y confirma su precio y condiciones.';editing.renew=true}
+function migratePlan(p){
+ let used=new Set();p.services=p.services||{};
+ let old=p.stops.map((x,i)=>x.token||'p'+x.id+'_'+p.stops.slice(0,i).filter(y=>y.id===x.id).length);
+ p.stops.forEach((x,i)=>{if(!x.token||used.has(x.token))x.token='stop-'+uid();used.add(x.token)});
+ for(let [key,value] of Object.entries(p.services)){let next=key;old.forEach((id,i)=>next=next.replace(id,p.stops[i].token));if(next!==key&&!p.services[next])p.services[next]=copy(value)}
+}
+function captureQuote(r,b,source){
+ if(!editing?.renew&&b.r.quote&&r.amount===b.r.amount&&r.currency===b.r.currency&&r.scope===b.r.scope&&r.units===b.r.units){r.quote=copy(b.r.quote);r.stamp=b.r.stamp;return}
+ if(r.amount===''||r.amount==null)return;
+ let unit=Number(r.scope);if(!Number.isInteger(unit)||unit<0||unit>4)return;
+ r.quote={amount:r.amount,currency:r.currency,scope:unit,units:r.units,people:s.people,start:b.date,finish:b.finish,capturedAt:new Date().toISOString(),source,url:r.url,totalEUR:unitPrice(r)*[s.people,1,b.n,b.n*r.units,s.people*b.n][unit],taxes:'No especificados',exchangeRate:fx};
+}
+function quoteView(b){let r=b.r,q=r.quote;
+ return '<p class="subtle mt">'+(r.done?'Reservado':r.name||r.url?'Elegido':'Pendiente de elegir')+'</p>'+(b.warn?'<p class=warn>Precio guardado para otras fechas u ocupación · referencia provisional</p>':'')+(q?'<small>'+esc(q.amount)+' '+esc(q.currency)+' · '+['por persona, estancia','grupo, estancia','grupo, noche','habitación, noche','persona, noche'][q.scope]+'<br>Cotización '+date(q.start)+(q.finish?' – '+date(q.finish):'')+' · '+q.people+' viajeros · '+q.units+' habitaciones<br>'+esc(q.source)+' · '+date(q.capturedAt.slice(0,10))+' · Impuestos '+esc(q.taxes)+'</small>':'');
+}
+function hotelSummary(t){let b=t.booking;return '<div class="panel mt">'+btn(b.r.name||'Elegir alojamiento','editor('+b.idx+')','flat')+'<p>'+esc(b.r.place||'Ubicación pendiente')+'</p>'+quoteView(b)+(b.amount==null?'<small>Precio pendiente</small>':'<b>'+cur(b.amount)+' grupo</b>')+'</div>'}
+function journeyEdge(back){let flights=byKind('air'),trans=byKind('leg'),b=back?flights.at(-1):flights[0],leg=back?trans.at(-1):trans[0];return '<section class="panel stack mt"><h2>'+ (back?'Regreso a Madrid':'Salida de Madrid')+'</h2>'+ (back?segment(leg):'')+btn(esc(b.title)+' · '+date(back?end:s.start),'editor('+b.idx+')','flat')+'<p>'+esc(b.r.name||'Vuelo pendiente de elegir')+' '+esc(back?b.r.back||b.r.time:b.r.time)+' '+esc(b.r.number)+'</p>'+quoteView(b)+(back?'':segment(leg))+'</section>'}
+
 boot()
 </script></body></html>
